@@ -1,0 +1,6 @@
+Priv_key/
+*-firebase-adminsdk-*.json
+alert_phone/android/app/google-services.json
+**/.env
+**/.env.*
+!**/.env.example

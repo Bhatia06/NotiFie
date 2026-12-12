@@ -12,6 +12,11 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  rollback_simulation:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash relay/deploy/test-rollback.sh
   relay:
     runs-on: ubuntu-latest
     services:

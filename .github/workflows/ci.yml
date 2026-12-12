@@ -32,6 +32,8 @@ jobs:
       run:
         working-directory: relay
     steps:
+      - name: Deliberate CI failure for isolated gating test
+        run: exit 1
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
@@ -61,7 +63,7 @@ jobs:
       - run: flutter test
 
   deploy:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/codex/test-ci-gating'
     needs: [relay, flutter]
     runs-on: ubuntu-latest
     steps:

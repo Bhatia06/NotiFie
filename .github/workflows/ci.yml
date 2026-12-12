@@ -7,6 +7,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: notifie-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   relay:
     runs-on: ubuntu-latest
@@ -55,3 +59,38 @@ jobs:
       - run: flutter pub get
       - run: flutter analyze
       - run: flutter test
+
+  deploy:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [relay, flutter]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check deployment configuration
+        env:
+          DEPLOY_KEY: ${{ secrets.NOTIFIE_DEPLOY_KEY }}
+          KNOWN_HOSTS: ${{ secrets.NOTIFIE_KNOWN_HOSTS }}
+        run: |
+          test -n "$DEPLOY_KEY" && test -n "$KNOWN_HOSTS" || {
+            echo "Deployment secrets are missing."
+            exit 1
+          }
+      - name: Deploy relay
+        env:
+          DEPLOY_KEY: ${{ secrets.NOTIFIE_DEPLOY_KEY }}
+          KNOWN_HOSTS: ${{ secrets.NOTIFIE_KNOWN_HOSTS }}
+          GH_TOKEN: ${{ github.token }}
+          COMMIT_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          latest=$(gh api repos/${{ github.repository }}/git/ref/heads/main --jq .object.sha)
+          if [ "$latest" != "$COMMIT_SHA" ]; then
+            echo "A newer commit is available; skipping this deployment."
+            exit 0
+          fi
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$DEPLOY_KEY" > ~/.ssh/notifie_key
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/notifie_key ~/.ssh/known_hosts
+          tar -C relay -cf - Dockerfile go.mod go.sum main.go dispatch.go ratelimit.go topics.go schema.sql |
+            ssh -i ~/.ssh/notifie_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o BatchMode=yes root@8.229.96.186 deploy-notifie

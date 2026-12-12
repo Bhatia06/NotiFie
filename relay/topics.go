@@ -22,6 +22,98 @@ func (s *server) installation(r *http.Request) (string, error) {
 	return id, err
 }
 
+func (s *server) createInvite(w http.ResponseWriter, r *http.Request) {
+	owner, err := s.installation(r)
+	if err != nil {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	token := random(32)
+	expires := time.Now().UTC().Add(24 * time.Hour)
+	result, err := s.db.Exec(r.Context(), `INSERT INTO topic_invites(token_hash, topic_id, expires_at)
+		SELECT $1, id, $2 FROM topics WHERE id=$3 AND owner_id=$4`,
+		digest(token), expires, r.PathValue("topic"), owner)
+	if err != nil {
+		http.Error(w, "unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	if result.RowsAffected() == 0 {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	reply(w, http.StatusCreated, map[string]any{"token": token, "expires_at": expires})
+}
+
+func (s *server) redeemInvite(w http.ResponseWriter, r *http.Request) {
+	var input struct {
+		Token string `json:"token"`
+	}
+	if !decode(w, r, &input) {
+		return
+	}
+	member, err := s.installation(r)
+	if err != nil {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	tx, err := s.db.Begin(r.Context())
+	if err != nil {
+		http.Error(w, "unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	defer tx.Rollback(r.Context())
+	var topic, name string
+	err = tx.QueryRow(r.Context(), `UPDATE topic_invites SET used_at=now()
+		WHERE token_hash=$1 AND used_at IS NULL AND expires_at>now()
+		RETURNING topic_id`, digest(input.Token)).Scan(&topic)
+	if errors.Is(err, pgx.ErrNoRows) {
+		http.Error(w, "invitation expired or already used", http.StatusUnauthorized)
+		return
+	}
+	if err == nil {
+		err = tx.QueryRow(r.Context(), "SELECT name FROM topics WHERE id=$1 FOR UPDATE", topic).Scan(&name)
+	}
+	if err == nil {
+		_, err = tx.Exec(r.Context(), `INSERT INTO topic_members(topic_id, installation_id)
+			VALUES($1,$2) ON CONFLICT(topic_id, installation_id)
+			DO UPDATE SET removed_at=NULL, joined_at=now(), blocked_join_hash=NULL`, topic, member)
+	}
+	if err == nil {
+		err = tx.Commit(r.Context())
+	}
+	if err != nil {
+		http.Error(w, "unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	reply(w, http.StatusOK, map[string]string{"id": topic, "name": name})
+}
+
+func (s *server) previewInvite(w http.ResponseWriter, r *http.Request) {
+	var input struct {
+		Token string `json:"token"`
+	}
+	if !decode(w, r, &input) {
+		return
+	}
+	if _, err := s.installation(r); err != nil {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	var name string
+	err := s.db.QueryRow(r.Context(), `SELECT t.name FROM topic_invites i
+		JOIN topics t ON t.id=i.topic_id WHERE i.token_hash=$1
+		AND i.used_at IS NULL AND i.expires_at>now()`, digest(input.Token)).Scan(&name)
+	if errors.Is(err, pgx.ErrNoRows) {
+		http.Error(w, "invitation expired or already used", http.StatusNotFound)
+		return
+	}
+	if err != nil {
+		http.Error(w, "unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	reply(w, http.StatusOK, map[string]string{"name": name})
+}
+
 func (s *server) createTopic(w http.ResponseWriter, r *http.Request) {
 	var input struct {
 		Name string `json:"name"`
@@ -239,6 +331,9 @@ func (s *server) removeMember(w http.ResponseWriter, r *http.Request) {
 	replacementJoinKey := random(32)
 	if err == nil {
 		_, err = tx.Exec(r.Context(), "UPDATE topics SET join_hash=$1 WHERE id=$2", digest(replacementJoinKey), topic)
+	}
+	if err == nil {
+		_, err = tx.Exec(r.Context(), "DELETE FROM topic_invites WHERE topic_id=$1 AND used_at IS NULL", topic)
 	}
 	if err == nil {
 		_, err = tx.Exec(r.Context(), "UPDATE alerts SET failed_at=now() WHERE installation_id=$1 AND delivered_at IS NULL AND (lease_until IS NULL OR lease_until < now()) AND topic_event_id IN (SELECT id FROM topic_events WHERE topic_id=$2)", member, topic)

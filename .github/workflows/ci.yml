@@ -1,0 +1,56 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  relay:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: alertrelay
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: alertrelay
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U alertrelay -d alertrelay"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    defaults:
+      run:
+        working-directory: relay
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: relay/go.mod
+          cache-dependency-path: relay/go.sum
+      - name: Initialize test database
+        run: PGPASSWORD=test psql -h localhost -U alertrelay -d alertrelay -v ON_ERROR_STOP=1 -f schema.sql
+      - name: Run relay tests
+        env:
+          TEST_DATABASE_URL: postgres://alertrelay:test@localhost:5432/alertrelay?sslmode=disable
+        run: go test ./...
+
+  flutter:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: alert_phone
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: flutter analyze
+      - run: flutter test

@@ -31,6 +31,13 @@ CREATE TABLE IF NOT EXISTS topic_members (
 );
 ALTER TABLE topic_members ADD COLUMN IF NOT EXISTS blocked_join_hash bytea;
 
+CREATE TABLE IF NOT EXISTS topic_invites (
+    token_hash bytea PRIMARY KEY,
+    topic_id text NOT NULL REFERENCES topics(id),
+    expires_at timestamptz NOT NULL,
+    used_at timestamptz
+);
+
 CREATE TABLE IF NOT EXISTS topic_events (
     id text PRIMARY KEY,
     topic_id text NOT NULL REFERENCES topics(id),

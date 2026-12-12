@@ -1,4 +1,5 @@
 Priv_key/
+count_alert.py
 *-firebase-adminsdk-*.json
 alert_phone/android/app/google-services.json
 **/.env

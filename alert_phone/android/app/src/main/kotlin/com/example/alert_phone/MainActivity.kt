@@ -7,6 +7,9 @@ import android.media.*
 import android.net.Uri
 import android.os.Build
 import android.os.IBinder
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.graphics.Color
 import android.provider.Settings
 import android.view.Gravity
 import android.widget.Button
@@ -22,6 +25,24 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 
 class MainActivity : FlutterActivity() {
+    private var notificationPermissionResult: MethodChannel.Result? = null
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        flutterEngine?.let {
+            MethodChannel(it.dartExecutor.binaryMessenger, "alert/test")
+                .invokeMethod("inviteReceived", intent.dataString)
+            intent.data = null
+        }
+    }
+
+    private fun notificationsEnabled(): Boolean {
+        val manager = getSystemService(NotificationManager::class.java)
+        val channel = if (Build.VERSION.SDK_INT >= 26) manager.getNotificationChannel("urgent_test") else null
+        return manager.areNotificationsEnabled() && channel?.importance != NotificationManager.IMPORTANCE_NONE
+    }
+
     override fun configureFlutterEngine(engine: FlutterEngine) {
         super.configureFlutterEngine(engine)
         if (!getSharedPreferences("acknowledgements", MODE_PRIVATE).getStringSet("pending", emptySet()).isNullOrEmpty()) {
@@ -41,15 +62,29 @@ class MainActivity : FlutterActivity() {
                         runOnUiThread { if (error == null) result.success(key) else result.error("registration", error, null) }
                     }
                 }
-                "createTopic", "joinTopic", "rotateTopic", "listTopics", "listMembers", "removeMember", "listKeys", "revokeKey" -> {
+                "createTopic", "joinTopic", "createInvite", "redeemInvite", "previewInvite", "rotateTopic", "listTopics", "listMembers", "removeMember", "listKeys", "revokeKey" -> {
                     val topic = call.argument<String>("topic")
                     val value = call.argument<String>("value")
                     LocalRegistration.topicRequest(applicationContext, call.method, topic, value) { response, error ->
                         runOnUiThread { if (error == null) result.success(response) else result.error("topic", error, null) }
                     }
                 }
-                "permissions" -> {
-                    if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 10)
+                "notificationStatus" -> result.success(notificationsEnabled())
+                "inviteLink" -> {
+                    result.success(intent?.dataString)
+                    intent?.data = null
+                }
+                "requestNotificationPermission" -> {
+                    if (Build.VERSION.SDK_INT >= 33 && !notificationsEnabled()) {
+                        notificationPermissionResult = result
+                        requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 10)
+                    } else {
+                        result.success(notificationsEnabled())
+                    }
+                }
+                "notificationSettings" -> {
+                    startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                        .putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
                     result.success(null)
                 }
                 "sound" -> {
@@ -76,6 +111,14 @@ class MainActivity : FlutterActivity() {
                 }
                 else -> result.notImplemented()
             }
+        }
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 10) {
+            notificationPermissionResult?.success(notificationsEnabled())
+            notificationPermissionResult = null
         }
     }
 
@@ -109,16 +152,33 @@ class AlarmScreen : Activity() {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
             setPadding(48, 48, 48, 48)
+            setBackgroundColor(Color.rgb(16, 18, 25))
         }
+        layout.addView(TextView(this).apply {
+            text = "⚠"
+            textSize = 100f
+            gravity = Gravity.CENTER
+            setTextColor(Color.rgb(255, 190, 92))
+            animate().scaleX(1.12f).scaleY(1.12f).setDuration(800)
+                .setInterpolator(android.view.animation.AccelerateDecelerateInterpolator())
+                .setListener(object : android.animation.AnimatorListenerAdapter() {
+                    override fun onAnimationEnd(animation: android.animation.Animator) {
+                        animate().scaleX(if (scaleX > 1f) 1f else 1.12f)
+                            .scaleY(if (scaleY > 1f) 1f else 1.12f).setDuration(800).start()
+                    }
+                }).start()
+        })
         layout.addView(TextView(this).apply {
             text = intent.getStringExtra("title") ?: "Test alert"
             textSize = 32f
             gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
         })
         layout.addView(TextView(this).apply {
             text = intent.getStringExtra("body") ?: ""
             textSize = 18f
             gravity = Gravity.CENTER
+            setTextColor(Color.LTGRAY)
         })
         layout.addView(Button(this).apply {
             text = if (intent.getIntExtra("count", 1) > 1) "Stop all" else "Stop"
@@ -205,6 +265,10 @@ class AlarmService : Service() {
             seen.edit().putLong(alertId, System.currentTimeMillis()).putStringSet("active", active).commit()
         }
         if (player == null) {
+            val vibrator = getSystemService(VIBRATOR_SERVICE) as Vibrator
+            if (vibrator.hasVibrator()) {
+                vibrator.vibrate(VibrationEffect.createWaveform(longArrayOf(0, 500, 500), 0))
+            }
             val sound = getSharedPreferences("alarm", MODE_PRIVATE).getString("sound", null)
             val uri = sound?.let(Uri::parse) ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
             try {
@@ -224,6 +288,7 @@ class AlarmService : Service() {
     }
 
     override fun onDestroy() {
+        (getSystemService(VIBRATOR_SERVICE) as Vibrator).cancel()
         player?.release()
         player = null
         super.onDestroy()

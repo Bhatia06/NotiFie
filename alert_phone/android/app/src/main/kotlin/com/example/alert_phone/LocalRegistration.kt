@@ -68,6 +68,9 @@ object LocalRegistration {
                 var verb = "POST"
                 when (method) {
                     "createTopic" -> { path = "/v1/topics"; body = JSONObject().put("name", value) }
+                    "createInvite" -> { path = "/v1/topics/${UriSafe(topic)}/invites"; body = JSONObject() }
+                    "redeemInvite" -> { path = "/v1/invites/redeem"; body = JSONObject().put("token", value) }
+                    "previewInvite" -> { path = "/v1/invites/preview"; body = JSONObject().put("token", value) }
                     "joinTopic" -> { path = "/v1/topics/${UriSafe(topic)}/join"; body = JSONObject().put("join_key", value) }
                     "rotateTopic" -> { path = "/v1/topics/${UriSafe(topic)}/keys/${UriSafe(value)}/rotate"; body = JSONObject() }
                     "listTopics" -> { path = "/v1/topics"; verb = "GET" }

@@ -61,6 +61,30 @@ func TestTopicMembershipAndRotation(t *testing.T) {
 	if err := json.Unmarshal(created.Body.Bytes(), &topic); err != nil {
 		t.Fatal(err)
 	}
+	invite := call(s.createInvite, `{}`, owner, topic.ID, "")
+	if invite.Code != 201 {
+		t.Fatalf("create invite: %d", invite.Code)
+	}
+	var invitation struct {
+		Token string `json:"token"`
+	}
+	if err := json.Unmarshal(invite.Body.Bytes(), &invitation); err != nil {
+		t.Fatal(err)
+	}
+	inviteBody := `{"token":"` + invitation.Token + `"}`
+	preview := call(s.previewInvite, inviteBody, follower, "", "")
+	if preview.Code != 200 || !strings.Contains(preview.Body.String(), "Short staffed") {
+		t.Fatalf("preview invite: %d %s", preview.Code, preview.Body.String())
+	}
+	if got := call(s.redeemInvite, inviteBody, follower, "", "").Code; got != 200 {
+		t.Fatalf("redeem invite: %d", got)
+	}
+	if got := call(s.redeemInvite, inviteBody, follower, "", "").Code; got != 401 {
+		t.Fatalf("reused invite: %d", got)
+	}
+	if got := call(s.previewInvite, inviteBody, follower, "", "").Code; got != 404 {
+		t.Fatalf("preview used invite: %d", got)
+	}
 	if got := call(s.joinTopic, `{"join_key":"`+topic.Send+`"}`, follower, topic.ID, "").Code; got != 401 {
 		t.Fatalf("send key joined topic: %d", got)
 	}

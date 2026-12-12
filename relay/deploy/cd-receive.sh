@@ -9,7 +9,7 @@ flock -n 9 || { echo "Another deployment is running" >&2; exit 1; }
 
 relay_dir=/home/Divyansh/relay
 env_file=/home/Divyansh/tmp/.env
-stage=$(mktemp -d /tmp/notifie-deploy.XXXXXXXX)
+stage=$(mktemp -d /home/Divyansh/notifie-deploy.XXXXXXXX)
 trap 'rm -rf -- "$stage"' EXIT
 ulimit -S -f 5120
 cat > "$stage/release.tar"

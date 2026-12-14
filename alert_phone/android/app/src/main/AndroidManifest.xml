@@ -9,9 +9,9 @@
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT"/>
     <application
         android:allowBackup="false"
-        android:label="alert_phone"
+        android:label="NotiFie"
         android:name="${applicationName}"
-        android:icon="@mipmap/ic_launcher">
+        android:icon="@drawable/notifie_icon">
         <activity
             android:name=".MainActivity"
             android:exported="true"

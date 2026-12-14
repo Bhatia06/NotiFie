@@ -152,6 +152,54 @@ func (s *server) createTopic(w http.ResponseWriter, r *http.Request) {
 	reply(w, 201, map[string]string{"id": id, "name": input.Name, "join_key": join, "send_key": send})
 }
 
+func (s *server) deleteTopic(w http.ResponseWriter, r *http.Request) {
+	owner, err := s.installation(r)
+	if err != nil {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	tx, err := s.db.Begin(r.Context())
+	if err != nil {
+		http.Error(w, "unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	defer tx.Rollback(r.Context())
+	topic := r.PathValue("topic")
+	var actualOwner string
+	err = tx.QueryRow(r.Context(), "SELECT owner_id FROM topics WHERE id=$1 FOR UPDATE", topic).Scan(&actualOwner)
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && actualOwner != owner) {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	if err == nil {
+		// Keep alert records for acknowledgements while stopping pending deliveries.
+		_, err = tx.Exec(r.Context(), `UPDATE alerts SET topic_event_id=NULL,
+			failed_at=CASE WHEN delivered_at IS NULL AND acknowledged_at IS NULL
+			THEN COALESCE(failed_at,now()) ELSE failed_at END
+			WHERE topic_event_id IN (SELECT id FROM topic_events WHERE topic_id=$1)`, topic)
+	}
+	if err == nil {
+		_, err = tx.Exec(r.Context(), "DELETE FROM topic_events WHERE topic_id=$1", topic)
+	}
+	if err == nil {
+		_, err = tx.Exec(r.Context(), "DELETE FROM topic_invites WHERE topic_id=$1", topic)
+	}
+	if err == nil {
+		_, err = tx.Exec(r.Context(), "DELETE FROM topic_members WHERE topic_id=$1", topic)
+	}
+	if err == nil {
+		_, err = tx.Exec(r.Context(), "DELETE FROM topics WHERE id=$1", topic)
+	}
+	if err == nil {
+		err = tx.Commit(r.Context())
+	}
+	if err != nil {
+		http.Error(w, "unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	reply(w, http.StatusOK, map[string]string{"status": "deleted"})
+}
+
 func (s *server) joinTopic(w http.ResponseWriter, r *http.Request) {
 	var input struct {
 		JoinKey string `json:"join_key"`

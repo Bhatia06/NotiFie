@@ -182,4 +182,30 @@ func TestTopicMembershipAndRotation(t *testing.T) {
 	if got := send(topic.Send).Code; got != 401 {
 		t.Fatalf("old send key: %d", got)
 	}
+	var pendingAlert string
+	if err := db.QueryRow(context.Background(), "SELECT id FROM alerts WHERE topic_event_id=$1 AND id<>$2", event.ID, alertID).Scan(&pendingAlert); err != nil {
+		t.Fatal(err)
+	}
+	if got := call(s.deleteTopic, "{}", follower, topic.ID, "").Code; got != 401 {
+		t.Fatalf("non-owner deleted topic: %d", got)
+	}
+	if got := call(s.deleteTopic, "{}", owner, topic.ID, "").Code; got != 200 {
+		t.Fatalf("owner could not delete topic: %d", got)
+	}
+	var exists bool
+	if err := db.QueryRow(context.Background(), "SELECT EXISTS(SELECT 1 FROM topics WHERE id=$1)", topic.ID).Scan(&exists); err != nil || exists {
+		t.Fatalf("topic still exists: %v, %v", exists, err)
+	}
+	if err := db.QueryRow(context.Background(), "SELECT EXISTS(SELECT 1 FROM topic_members WHERE topic_id=$1)", topic.ID).Scan(&exists); err != nil || exists {
+		t.Fatalf("members still exist: %v, %v", exists, err)
+	}
+	if err := db.QueryRow(context.Background(), "SELECT EXISTS(SELECT 1 FROM topic_invites WHERE topic_id=$1)", topic.ID).Scan(&exists); err != nil || exists {
+		t.Fatalf("invitations still exist: %v, %v", exists, err)
+	}
+	if err := db.QueryRow(context.Background(), "SELECT EXISTS(SELECT 1 FROM alerts WHERE id=$1 AND delivered_at IS NULL AND acknowledged_at IS NULL AND failed_at IS NULL)", pendingAlert).Scan(&exists); err != nil || exists {
+		t.Fatalf("pending delivery survived topic deletion: %v, %v", exists, err)
+	}
+	if err := db.QueryRow(context.Background(), "SELECT EXISTS(SELECT 1 FROM alerts WHERE id=$1 AND topic_event_id IS NULL)", alertID).Scan(&exists); err != nil || !exists {
+		t.Fatalf("acknowledgement record missing: %v, %v", exists, err)
+	}
 }

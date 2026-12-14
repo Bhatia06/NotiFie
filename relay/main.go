@@ -316,6 +316,7 @@ func main() {
 	mux.HandleFunc("DELETE /v1/send-keys/{key}", s.revokeSenderKey)
 	mux.HandleFunc("POST /v1/alerts/{alert}/acknowledge", s.acknowledge)
 	mux.HandleFunc("POST /v1/topics", s.createTopic)
+	mux.HandleFunc("DELETE /v1/topics/{topic}", s.deleteTopic)
 	mux.HandleFunc("GET /v1/topics", s.listTopics)
 	mux.HandleFunc("POST /v1/topics/{topic}/join", s.joinTopic)
 	mux.HandleFunc("POST /v1/topics/{topic}/invites", s.createInvite)

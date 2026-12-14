@@ -62,7 +62,7 @@ class MainActivity : FlutterActivity() {
                         runOnUiThread { if (error == null) result.success(key) else result.error("registration", error, null) }
                     }
                 }
-                "createTopic", "joinTopic", "createInvite", "redeemInvite", "previewInvite", "rotateTopic", "listTopics", "listMembers", "removeMember", "listKeys", "revokeKey" -> {
+                "createTopic", "deleteTopic", "joinTopic", "createInvite", "redeemInvite", "previewInvite", "rotateTopic", "listTopics", "listMembers", "removeMember", "listKeys", "revokeKey" -> {
                     val topic = call.argument<String>("topic")
                     val value = call.argument<String>("value")
                     LocalRegistration.topicRequest(applicationContext, call.method, topic, value) { response, error ->
@@ -70,6 +70,15 @@ class MainActivity : FlutterActivity() {
                     }
                 }
                 "notificationStatus" -> result.success(notificationsEnabled())
+                "onboardingSeen" -> {
+                    val seen = getSharedPreferences("onboarding", MODE_PRIVATE).getBoolean("seen", false)
+                    val registered = getSharedPreferences("identity", MODE_PRIVATE).contains("credential")
+                    result.success(seen || registered)
+                }
+                "completeOnboarding" -> {
+                    getSharedPreferences("onboarding", MODE_PRIVATE).edit().putBoolean("seen", true).apply()
+                    result.success(null)
+                }
                 "inviteLink" -> {
                     result.success(intent?.dataString)
                     intent?.data = null

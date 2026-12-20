@@ -48,6 +48,54 @@ void main() {
         .setMockMethodCallHandler(channel, null);
   });
 
+  testWidgets('A sidebar topic opens its details', (tester) async {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+          if (call.method == 'notificationStatus' || call.method == 'onboardingSeen') return true;
+          if (call.method == 'register') return '7K3M-9R4T';
+          if (call.method == 'listTopics') return '[{"id":"topic1","name":"Night shift","owner":true}]';
+          if (call.method == 'listKeys') return '[]';
+          return null;
+        });
+    await tester.pumpWidget(const MaterialApp(home: AlarmTest()));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Open navigation menu'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Night shift').first);
+    await tester.pumpAndSettle();
+    expect(find.text('Topic ID'), findsOneWidget);
+    expect(find.text('topic1'), findsOneWidget);
+    expect(find.text('Invite member'), findsOneWidget);
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, null);
+  });
+
+  testWidgets('A member can view names without removing people', (tester) async {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+          if (call.method == 'notificationStatus' || call.method == 'onboardingSeen') return true;
+          if (call.method == 'register') return '7K3M-9R4T';
+          if (call.method == 'listTopics') return '[{"id":"topic1","name":"Night shift","owner":false}]';
+          if (call.method == 'listKeys') return '[]';
+          if (call.method == 'memberDetails') return '[{"id":"7K3M9R4T","name":"Sam"},{"id":"OTHERID","name":"Unnamed user"}]';
+          return null;
+        });
+    await tester.pumpWidget(const MaterialApp(home: AlarmTest()));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Open navigation menu'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Night shift').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Show members'));
+    await tester.pumpAndSettle();
+    expect(find.text('Sam'), findsOneWidget);
+    expect(find.text('Unnamed user'), findsOneWidget);
+    expect(find.text('You'), findsOneWidget);
+    expect(find.byTooltip('Remove member'), findsNothing);
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, null);
+  });
+
   testWidgets('Creating a topic shows progress and its credentials', (tester) async {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, (call) async {
@@ -59,7 +107,9 @@ void main() {
         });
     await tester.pumpWidget(const MaterialApp(home: AlarmTest()));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Topics'));
+    await tester.tap(find.byTooltip('Open navigation menu'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Your topics'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Create topic'));
     await tester.pumpAndSettle();

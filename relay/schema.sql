@@ -5,6 +5,10 @@ CREATE TABLE IF NOT EXISTS installations (
     created_at timestamptz NOT NULL DEFAULT now()
 );
 
+ALTER TABLE installations ADD COLUMN IF NOT EXISTS display_name text NOT NULL DEFAULT '';
+ALTER TABLE installations ADD COLUMN IF NOT EXISTS phone_number text NOT NULL DEFAULT '';
+ALTER TABLE installations ADD COLUMN IF NOT EXISTS email text NOT NULL DEFAULT '';
+
 CREATE TABLE IF NOT EXISTS send_keys (
     key_hash bytea PRIMARY KEY,
     installation_id text NOT NULL REFERENCES installations(id),

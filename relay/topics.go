@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -537,4 +538,90 @@ func (s *server) topicStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	reply(w, 200, map[string]int{"total": total, "provider_accepted": delivered, "acknowledged": acknowledged, "failed": failed, "expired": expired})
+}
+
+type profile struct {
+	Name  string `json:"name"`
+	Phone string `json:"phone"`
+	Email string `json:"email"`
+}
+
+func (s *server) getProfile(w http.ResponseWriter, r *http.Request) {
+	id, err := s.installation(r)
+	if err != nil {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	var p profile
+	err = s.db.QueryRow(r.Context(), "SELECT display_name,phone_number,email FROM installations WHERE id=$1", id).Scan(&p.Name, &p.Phone, &p.Email)
+	if err != nil {
+		http.Error(w, "unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	reply(w, http.StatusOK, p)
+}
+
+func (s *server) updateProfile(w http.ResponseWriter, r *http.Request) {
+	id, err := s.installation(r)
+	if err != nil {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	var p profile
+	if !decode(w, r, &p) {
+		return
+	}
+	p.Name = strings.TrimSpace(p.Name)
+	p.Phone = strings.TrimSpace(p.Phone)
+	p.Email = strings.TrimSpace(p.Email)
+	if !utf8.ValidString(p.Name) || utf8.RuneCountInString(p.Name) > 100 || len(p.Phone) > 32 || len(p.Email) > 254 {
+		http.Error(w, "invalid profile", http.StatusBadRequest)
+		return
+	}
+	_, err = s.db.Exec(r.Context(), "UPDATE installations SET display_name=$1,phone_number=$2,email=$3 WHERE id=$4", p.Name, p.Phone, p.Email, id)
+	if err != nil {
+		http.Error(w, "unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	reply(w, http.StatusOK, p)
+}
+
+func (s *server) topicMemberDetails(w http.ResponseWriter, r *http.Request) {
+	member, err := s.installation(r)
+	if err != nil {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	var allowed bool
+	err = s.db.QueryRow(r.Context(), "SELECT EXISTS(SELECT 1 FROM topic_members WHERE topic_id=$1 AND installation_id=$2 AND removed_at IS NULL)", r.PathValue("topic"), member).Scan(&allowed)
+	if err != nil {
+		http.Error(w, "unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	if !allowed {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	rows, err := s.db.Query(r.Context(), `SELECT i.id, COALESCE(NULLIF(BTRIM(i.display_name), ''), 'Unnamed user')
+        FROM topic_members m JOIN installations i ON i.id=m.installation_id
+        WHERE m.topic_id=$1 AND m.removed_at IS NULL ORDER BY m.joined_at`, r.PathValue("topic"))
+	if err != nil {
+		http.Error(w, "unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	defer rows.Close()
+	members := []map[string]string{}
+	for rows.Next() {
+		var id, name string
+		if err := rows.Scan(&id, &name); err != nil {
+			http.Error(w, "unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		members = append(members, map[string]string{"id": id, "name": name})
+	}
+	if rows.Err() != nil {
+		http.Error(w, "unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	reply(w, http.StatusOK, members)
 }

@@ -25,6 +25,31 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 
 class MainActivity : FlutterActivity() {
+    companion object {
+        private var visibleActivity: java.lang.ref.WeakReference<MainActivity>? = null
+
+        fun presentAlertWhenVisible(title: String, body: String, ids: ArrayList<String>) {
+            val activity = visibleActivity?.get() ?: return
+            activity.runOnUiThread {
+                if (visibleActivity?.get() !== activity || activity.isFinishing || activity.isDestroyed) return@runOnUiThread
+                activity.startActivity(Intent(activity, AlarmScreen::class.java)
+                    .putExtra("title", title)
+                    .putExtra("body", body)
+                    .putExtra("count", ids.size)
+                    .putStringArrayListExtra("stop_ids", ids))
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        visibleActivity = java.lang.ref.WeakReference(this)
+    }
+
+    override fun onPause() {
+        if (visibleActivity?.get() === this) visibleActivity = null
+        super.onPause()
+    }
     private var notificationPermissionResult: MethodChannel.Result? = null
 
     override fun onNewIntent(intent: Intent) {
@@ -62,7 +87,7 @@ class MainActivity : FlutterActivity() {
                         runOnUiThread { if (error == null) result.success(key) else result.error("registration", error, null) }
                     }
                 }
-                "createTopic", "deleteTopic", "joinTopic", "createInvite", "redeemInvite", "previewInvite", "rotateTopic", "listTopics", "listMembers", "removeMember", "listKeys", "revokeKey" -> {
+                "getProfile", "saveProfile", "memberDetails", "createTopic", "deleteTopic", "joinTopic", "createInvite", "redeemInvite", "previewInvite", "rotateTopic", "listTopics", "listMembers", "removeMember", "listKeys", "revokeKey" -> {
                     val topic = call.argument<String>("topic")
                     val value = call.argument<String>("value")
                     LocalRegistration.topicRequest(applicationContext, call.method, topic, value) { response, error ->
@@ -149,6 +174,7 @@ class AlarmReceiver : BroadcastReceiver() {
 }
 
 class AlarmScreen : Activity() {
+    private var iconAnimation: android.animation.AnimatorSet? = null
     private val stopped = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) { finish() }
     }
@@ -157,46 +183,86 @@ class AlarmScreen : Activity() {
         super.onCreate(savedInstanceState)
         setShowWhenLocked(true)
         setTurnScreenOn(true)
+        val density = resources.displayMetrics.density
+        fun dp(value: Int) = (value * density).toInt()
+        fun background(color: Int, radius: Int) = android.graphics.drawable.GradientDrawable().apply {
+            setColor(color)
+            cornerRadius = dp(radius).toFloat()
+        }
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            setPadding(48, 48, 48, 48)
-            setBackgroundColor(Color.rgb(16, 18, 25))
+            setPadding(dp(28), dp(24), dp(28), dp(32))
+            setBackgroundColor(Color.rgb(7, 13, 27))
         }
-        layout.addView(TextView(this).apply {
-            text = "⚠"
-            textSize = 100f
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(0, dp(48), 0, dp(24))
+        }
+        val icon = android.widget.ImageView(this).apply {
+            setImageResource(android.R.drawable.ic_dialog_alert)
+            setColorFilter(Color.rgb(181, 211, 255))
+            setPadding(dp(26), dp(26), dp(26), dp(26))
+            background = background(Color.rgb(24, 42, 66), 28)
+            contentDescription = "Urgent alert"
+        }
+        content.addView(icon, LinearLayout.LayoutParams(dp(112), dp(112)))
+        val scaleX = android.animation.ObjectAnimator.ofFloat(icon, "scaleX", 1f, 1.08f).apply {
+            duration = 1000
+            repeatCount = android.animation.ValueAnimator.INFINITE
+            repeatMode = android.animation.ValueAnimator.REVERSE
+        }
+        val scaleY = android.animation.ObjectAnimator.ofFloat(icon, "scaleY", 1f, 1.08f).apply {
+            duration = 1000
+            repeatCount = android.animation.ValueAnimator.INFINITE
+            repeatMode = android.animation.ValueAnimator.REVERSE
+        }
+        iconAnimation = android.animation.AnimatorSet().apply {
+            playTogether(scaleX, scaleY)
+            start()
+        }
+        content.addView(TextView(this).apply {
+            text = "URGENT ALERT"
+            textSize = 12f
+            letterSpacing = 0.12f
             gravity = Gravity.CENTER
-            setTextColor(Color.rgb(255, 190, 92))
-            animate().scaleX(1.12f).scaleY(1.12f).setDuration(800)
-                .setInterpolator(android.view.animation.AccelerateDecelerateInterpolator())
-                .setListener(object : android.animation.AnimatorListenerAdapter() {
-                    override fun onAnimationEnd(animation: android.animation.Animator) {
-                        animate().scaleX(if (scaleX > 1f) 1f else 1.12f)
-                            .scaleY(if (scaleY > 1f) 1f else 1.12f).setDuration(800).start()
-                    }
-                }).start()
+            setTextColor(Color.rgb(143, 180, 230))
+            setPadding(0, dp(32), 0, dp(12))
         })
-        layout.addView(TextView(this).apply {
+        content.addView(TextView(this).apply {
             text = intent.getStringExtra("title") ?: "Test alert"
-            textSize = 32f
+            textSize = 28f
             gravity = Gravity.CENTER
             setTextColor(Color.WHITE)
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
         })
-        layout.addView(TextView(this).apply {
+        content.addView(TextView(this).apply {
             text = intent.getStringExtra("body") ?: ""
-            textSize = 18f
+            textSize = 17f
             gravity = Gravity.CENTER
-            setTextColor(Color.LTGRAY)
+            setTextColor(Color.rgb(188, 202, 222))
+            setLineSpacing(dp(4).toFloat(), 1f)
+            setPadding(0, dp(16), 0, 0)
         })
+        val scroll = android.widget.ScrollView(this).apply {
+            isFillViewport = true
+            addView(content)
+        }
+        layout.addView(scroll, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
         layout.addView(Button(this).apply {
-            text = if (intent.getIntExtra("count", 1) > 1) "Stop all" else "Stop"
+            text = if (intent.getIntExtra("count", 1) > 1) "Stop all" else "Stop alert"
+            textSize = 16f
+            isAllCaps = false
+            setTextColor(Color.rgb(7, 13, 27))
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            background = background(Color.rgb(184, 215, 255), 16)
             setOnClickListener {
                 startService(Intent(this@AlarmScreen, AlarmService::class.java).setAction("stop:screen")
                     .putStringArrayListExtra("stop_ids", intent.getStringArrayListExtra("stop_ids")))
                 finish()
             }
-        })
+        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(56)))
         setContentView(layout)
         if (Build.VERSION.SDK_INT >= 33) {
             registerReceiver(stopped, IntentFilter("com.example.alert_phone.STOPPED"), RECEIVER_NOT_EXPORTED)
@@ -207,6 +273,8 @@ class AlarmScreen : Activity() {
     }
 
     override fun onDestroy() {
+        iconAnimation?.cancel()
+        iconAnimation = null
         unregisterReceiver(stopped)
         super.onDestroy()
     }
@@ -263,6 +331,7 @@ class AlarmService : Service() {
             .setContentText(body)
             .setOngoing(true)
             .setCategory(Notification.CATEGORY_ALARM)
+            .setContentIntent(fullScreen)
             .setFullScreenIntent(fullScreen, true)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
             .addAction(Notification.Action.Builder(null, if (activeCount > 1) "Stop all ($activeCount)" else "Stop", stop).build())
@@ -273,6 +342,7 @@ class AlarmService : Service() {
             active.add(alertId)
             seen.edit().putLong(alertId, System.currentTimeMillis()).putStringSet("active", active).commit()
         }
+        MainActivity.presentAlertWhenVisible(title, body, activeIds)
         if (player == null) {
             val vibrator = getSystemService(VIBRATOR_SERVICE) as Vibrator
             if (vibrator.hasVibrator()) {

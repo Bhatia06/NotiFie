@@ -32,9 +32,9 @@ func TestTopicMembershipAndRotation(t *testing.T) {
 		h(w, r)
 		return w
 	}
-	owner, follower := random(32), random(32)
+	owner, follower, outsider := random(32), random(32), random(32)
 	var followerID string
-	for _, credential := range []string{owner, follower} {
+	for _, credential := range []string{owner, follower, outsider} {
 		w := call(s.register, `{"credential":"`+credential+`","token":"test-fcm-token"}`, "", "", "")
 		if w.Code != 200 {
 			t.Fatalf("register: %d", w.Code)
@@ -48,6 +48,14 @@ func TestTopicMembershipAndRotation(t *testing.T) {
 			}
 			followerID = device.ID
 		}
+	}
+	updated := call(s.updateProfile, `{"name":"Asha","phone":"123456789","email":"asha@example.invalid"}`, follower, "", "")
+	if updated.Code != 200 {
+		t.Fatalf("update profile: %d", updated.Code)
+	}
+	readProfile := call(s.getProfile, "", follower, "", "")
+	if readProfile.Code != 200 || !strings.Contains(readProfile.Body.String(), "Asha") {
+		t.Fatalf("read profile: %d %s", readProfile.Code, readProfile.Body.String())
 	}
 	created := call(s.createTopic, `{"name":"Short staffed"}`, owner, "", "")
 	if created.Code != 201 {
@@ -85,11 +93,25 @@ func TestTopicMembershipAndRotation(t *testing.T) {
 	if got := call(s.previewInvite, inviteBody, follower, "", "").Code; got != 404 {
 		t.Fatalf("preview used invite: %d", got)
 	}
+	ownerMembers := call(s.topicMemberDetails, "", owner, topic.ID, "")
+	if ownerMembers.Code != 200 || !strings.Contains(ownerMembers.Body.String(), "Unnamed user") {
+		t.Fatalf("owner member fallback: %d %s", ownerMembers.Code, ownerMembers.Body.String())
+	}
+	if got := call(s.topicMemberDetails, "", outsider, topic.ID, "").Code; got != 401 {
+		t.Fatalf("outsider member details: %d", got)
+	}
+	if got := call(s.topicMemberDetails, "", follower, topic.ID, "").Code; got != 200 {
+		t.Fatalf("joined member details: %d", got)
+	}
 	if got := call(s.joinTopic, `{"join_key":"`+topic.Send+`"}`, follower, topic.ID, "").Code; got != 401 {
 		t.Fatalf("send key joined topic: %d", got)
 	}
 	if got := call(s.joinTopic, `{"join_key":"`+topic.Join+`"}`, follower, topic.ID, "").Code; got != 200 {
 		t.Fatalf("join: %d", got)
+	}
+	members := call(s.topicMemberDetails, "", owner, topic.ID, "")
+	if members.Code != 200 || !strings.Contains(members.Body.String(), "Asha") || strings.Contains(members.Body.String(), "123456789") || strings.Contains(members.Body.String(), "asha@example.invalid") {
+		t.Fatalf("member privacy: %d %s", members.Code, members.Body.String())
 	}
 	if got := call(s.rotateTopic, "{}", follower, topic.ID, "join").Code; got != 401 {
 		t.Fatalf("follower rotated: %d", got)
@@ -172,6 +194,9 @@ func TestTopicMembershipAndRotation(t *testing.T) {
 	s.removeMember(removed, removal)
 	if removed.Code != 200 {
 		t.Fatalf("remove member: %d", removed.Code)
+	}
+	if got := call(s.topicMemberDetails, "", follower, topic.ID, "").Code; got != 401 {
+		t.Fatalf("removed member details: %d", got)
 	}
 	if got := call(s.joinTopic, `{"join_key":"`+currentJoin.Key+`"}`, follower, topic.ID, "").Code; got != 401 {
 		t.Fatalf("removed member reused old key: %d", got)

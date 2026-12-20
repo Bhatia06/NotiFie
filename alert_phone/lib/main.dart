@@ -39,6 +39,7 @@ class _AlarmTestState extends State<AlarmTest> with WidgetsBindingObserver {
   bool requestedPermission = false;
   bool? onboardingSeen;
   int page = 0;
+  Map<String, dynamic> profile = {};
   String? phoneId;
   String? sendKey;
   List<dynamic> topics = [];
@@ -130,15 +131,17 @@ class _AlarmTestState extends State<AlarmTest> with WidgetsBindingObserver {
       } else if (method == 'redeemInvite') {
         await details('Topic joined', {'Topic': result['name'], 'Topic ID': result['id']});
         await topicCall('listTopics');
-      } else if (method == 'listMembers') {
+      } else if (method == 'memberDetails') {
+        final isOwner = topics.any((item) => item['id'] == topic && item['owner'] == true);
         await showDialog<void>(context: context, builder: (dialogContext) => AlertDialog(
           title: const Text('Members'),
           content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min,
             children: (result as List).map((member) => ListTile(
-              title: Text(member.toString()),
-              trailing: member.toString().replaceAll('-', '') == phoneId?.replaceAll('-', '')
-                ? const Text('Owner')
-                : IconButton(icon: const Icon(Icons.person_remove_outlined), tooltip: 'Remove member',
+              title: Text(member['name'] ?? 'Unnamed user'),
+              subtitle: Text(member['id']),
+              trailing: (member['id'] as String).replaceAll('-', '') == phoneId?.replaceAll('-', '')
+                ? Text(isOwner ? 'Owner' : 'You')
+                : !isOwner ? null : IconButton(icon: const Icon(Icons.person_remove_outlined), tooltip: 'Remove member',
                     onPressed: () async {
                       Navigator.pop(dialogContext);
                       final confirmed = await showDialog<bool>(context: context, builder: (context) => AlertDialog(
@@ -147,7 +150,7 @@ class _AlarmTestState extends State<AlarmTest> with WidgetsBindingObserver {
                         actions: [TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
                           FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Remove'))],
                       ));
-                      if (confirmed == true) await topicCall('removeMember', topic: topic, value: member.toString());
+                      if (confirmed == true) await topicCall('removeMember', topic: topic, value: member['id']);
                     }),
             )).toList())),
           actions: [TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Done'))],
@@ -176,6 +179,7 @@ class _AlarmTestState extends State<AlarmTest> with WidgetsBindingObserver {
       if (method == 'register') {
         await topicCall('listTopics');
         await topicCall('listKeys');
+        await loadProfile();
         if (pendingInvite != null) await acceptInvite();
       }
       if (method == 'createKey' && value != null) {
@@ -187,13 +191,13 @@ class _AlarmTestState extends State<AlarmTest> with WidgetsBindingObserver {
     }
   }
 
-  Widget copyBox(String label, String value) => Card(child: ListTile(
+  Widget copyBox(String label, String value) => ListTile(
     title: Text(label), subtitle: SelectableText(value),
     trailing: IconButton(tooltip: 'Copy', icon: const Icon(Icons.copy), onPressed: () {
       Clipboard.setData(ClipboardData(text: value));
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$label copied')));
     }),
-  ));
+  );
 
   Future<void> details(String title, Map<String, dynamic> values) async {
     await showDialog<void>(context: context, builder: (context) => AlertDialog(
@@ -202,6 +206,43 @@ class _AlarmTestState extends State<AlarmTest> with WidgetsBindingObserver {
         children: values.entries.map((item) => copyBox(item.key, item.value.toString())).toList())),
       actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Done'))],
     ));
+  }
+
+  Future<void> loadProfile() async {
+    try {
+      final response = await channel.invokeMethod<String>('getProfile');
+      if (response != null && mounted) setState(() => profile = jsonDecode(response) as Map<String, dynamic>);
+    } on PlatformException catch (error) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error.message ?? 'Could not load profile.')));
+    }
+  }
+
+  Future<void> editProfile() async {
+    final name = TextEditingController(text: profile['name'] as String? ?? '');
+    final phone = TextEditingController(text: profile['phone'] as String? ?? '');
+    final email = TextEditingController(text: profile['email'] as String? ?? '');
+    final values = await showDialog<Map<String, String>>(context: context, builder: (dialogContext) => AlertDialog(
+      title: const Text('Your profile'),
+      content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
+        TextField(controller: name, textCapitalization: TextCapitalization.words, decoration: const InputDecoration(labelText: 'Name')),
+        const SizedBox(height: 16),
+        TextField(controller: phone, keyboardType: TextInputType.phone, decoration: const InputDecoration(labelText: 'Mobile number')),
+        const SizedBox(height: 16),
+        TextField(controller: email, keyboardType: TextInputType.emailAddress, decoration: const InputDecoration(labelText: 'Email')),
+      ])),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Cancel')),
+        FilledButton(onPressed: () => Navigator.pop(dialogContext, {'name': name.text.trim(), 'phone': phone.text.trim(), 'email': email.text.trim()}), child: const Text('Save')),
+      ],
+    ));
+    name.dispose(); phone.dispose(); email.dispose();
+    if (values == null || !mounted) return;
+    try {
+      final response = await channel.invokeMethod<String>('saveProfile', {'value': jsonEncode(values)});
+      if (response != null && mounted) setState(() => profile = jsonDecode(response) as Map<String, dynamic>);
+    } on PlatformException catch (error) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error.message ?? 'Could not save profile.')));
+    }
   }
 
   Future<void> acceptInvite() async {
@@ -232,6 +273,49 @@ class _AlarmTestState extends State<AlarmTest> with WidgetsBindingObserver {
     } finally {
       handlingInvite = false;
     }
+  }
+
+  void openTopic(dynamic topic) {
+    showModalBottomSheet<void>(context: context, showDragHandle: true, builder: (sheetContext) => SafeArea(
+            child: SingleChildScrollView(child: Padding(padding: const EdgeInsets.all(20), child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+                Text(topic['name'], style: Theme.of(context).textTheme.headlineSmall),
+                copyBox('Topic ID', topic['id']),
+                TextButton(onPressed: () { Navigator.pop(sheetContext); topicCall('memberDetails', topic: topic['id']); }, child: const Text('Show members')),
+                if (topic['owner'] == true) ...[
+                  FilledButton.icon(onPressed: () { Navigator.pop(sheetContext); topicCall('createInvite', topic: topic['id']); }, icon: const Icon(Icons.qr_code), label: const Text('Invite member')),
+                  TextButton(onPressed: () async {
+                    Navigator.pop(sheetContext);
+                    final confirmed = await showDialog<bool>(context: context, builder: (context) => AlertDialog(
+                      title: const Text('Rotate send key?'),
+                      content: const Text('Existing integrations using the old key will stop working.'),
+                      actions: [TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+                        FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Rotate'))],
+                    ));
+                    if (confirmed == true) await topicCall('rotateTopic', topic: topic['id'], value: 'send');
+                  }, child: const Text('Rotate topic send key')),
+                  const SizedBox(height: 8),
+                  TextButton.icon(
+                    style: TextButton.styleFrom(foregroundColor: const Color(0xffffa8aa)),
+                    onPressed: () async {
+                      Navigator.pop(sheetContext);
+                      final confirmed = await showDialog<bool>(context: context, builder: (context) => AlertDialog(
+                        title: const Text('Delete this topic?'),
+                        content: Text('“${topic['name']}” and its members and invitations will be permanently deleted. This cannot be undone.'),
+                        actions: [
+                          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+                          FilledButton(
+                            style: FilledButton.styleFrom(backgroundColor: const Color(0xffa93642), foregroundColor: Colors.white),
+                            onPressed: () => Navigator.pop(context, true), child: const Text('Delete topic')),
+                        ],
+                      ));
+                      if (confirmed == true) await topicCall('deleteTopic', topic: topic['id']);
+                    },
+                    icon: const Icon(Icons.delete_outline), label: const Text('Delete topic')),
+                ],
+              ],
+            ))),
+          ));
   }
 
   Future<void> scanInvite() async {
@@ -344,14 +428,35 @@ class _AlarmTestState extends State<AlarmTest> with WidgetsBindingObserver {
       const Text('notifie', style: TextStyle(fontWeight: FontWeight.w700, letterSpacing: -.5)),
       const Text('.', style: TextStyle(color: Color(0xff85baff), fontWeight: FontWeight.bold)),
     ])),
-    bottomNavigationBar: notificationsEnabled == true && onboardingSeen == true ? NavigationBar(
-      selectedIndex: page,
-      onDestinationSelected: (value) => setState(() => page = value),
-      destinations: const [
-        NavigationDestination(icon: Icon(Icons.phone_android), label: 'Device'),
-        NavigationDestination(icon: Icon(Icons.groups_outlined), label: 'Topics'),
-        NavigationDestination(icon: Icon(Icons.settings_outlined), selectedIcon: Icon(Icons.settings), label: 'Settings'),
-      ],
+    drawer: notificationsEnabled == true && onboardingSeen == true ? Drawer(
+      backgroundColor: const Color(0xff101927),
+      child: SafeArea(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Padding(padding: const EdgeInsets.fromLTRB(20, 20, 12, 16), child: Row(children: [
+          ClipRRect(borderRadius: BorderRadius.circular(8), child: Image.asset('assets/logo.png', width: 36, height: 36)),
+          const SizedBox(width: 12),
+          const Expanded(child: Text('NotiFie', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700))),
+          Builder(builder: (context) => IconButton(tooltip: 'Close menu', onPressed: () => Navigator.pop(context), icon: const Icon(Icons.close))),
+        ])),
+        ListTile(leading: const Icon(Icons.phone_android_outlined), title: const Text('Device'), selected: page == 0,
+          onTap: () { Navigator.pop(context); setState(() => page = 0); }),
+        ListTile(leading: const Icon(Icons.settings_outlined), title: const Text('Settings'), selected: page == 2,
+          onTap: () { Navigator.pop(context); setState(() => page = 2); }),
+        ListTile(leading: const Icon(Icons.help_outline), title: const Text('How to use NotiFie'), selected: page == 3,
+          onTap: () { Navigator.pop(context); setState(() => page = 3); }),
+        const Divider(height: 32),
+        ListTile(leading: const Icon(Icons.groups_outlined), title: const Text('Your topics'),
+          trailing: const Icon(Icons.chevron_right), selected: page == 1,
+          onTap: () { Navigator.pop(context); setState(() => page = 1); }),
+        Expanded(child: topics.isEmpty
+          ? const Padding(padding: EdgeInsets.fromLTRB(24, 4, 24, 0), child: Text('No topics yet', style: TextStyle(color: Color(0xffa6b8d2))))
+          : ListView.builder(padding: const EdgeInsets.only(bottom: 16), itemCount: topics.length, itemBuilder: (context, index) {
+              final topic = topics[index];
+              return ListTile(dense: true, contentPadding: const EdgeInsets.only(left: 56, right: 16),
+                title: Text(topic['name'], maxLines: 1, overflow: TextOverflow.ellipsis),
+                subtitle: Text(topic['owner'] == true ? 'Owner · ${topic['id']}' : 'Member · ${topic['id']}', maxLines: 1, overflow: TextOverflow.ellipsis),
+                onTap: () { Navigator.pop(context); setState(() => page = 1); openTopic(topic); });
+            })),
+      ])),
     ) : null,
     body: notificationsEnabled != true
       ? Center(child: Padding(
@@ -371,11 +476,11 @@ class _AlarmTestState extends State<AlarmTest> with WidgetsBindingObserver {
               builder: (context, value, child) => Opacity(opacity: value, child: child),
               child: ClipRRect(borderRadius: BorderRadius.circular(30), child: Image.asset('assets/logo.png', width: 104, height: 104))),
             const SizedBox(height: 36),
-            const Text('BE THERE FOR WHAT MATTERS', style: TextStyle(color: Color(0xff8cbaff), fontSize: 11, fontWeight: FontWeight.bold, letterSpacing: 1.8)),
+            const Text('WELCOME TO NOTIFIE', style: TextStyle(color: Color(0xff8cbaff), fontSize: 11, fontWeight: FontWeight.bold, letterSpacing: 1.8)),
             const SizedBox(height: 16),
-            Text('A little more\npeace of mind.', style: Theme.of(context).textTheme.displaySmall?.copyWith(fontWeight: FontWeight.w700, height: 1.12)),
+            Text('Get started\nwith NotiFie.', style: Theme.of(context).textTheme.displaySmall?.copyWith(fontWeight: FontWeight.w700, height: 1.12)),
             const SizedBox(height: 16),
-            const Text('Connect your tools and the people who matter. NotiFie brings important alerts straight to your phone.', style: TextStyle(color: Color(0xffacbfdc), height: 1.6, fontSize: 16)),
+            const Text('Register this phone to receive alerts. You can join a topic or connect your own tools after setup.', style: TextStyle(color: Color(0xffacbfdc), height: 1.6, fontSize: 16)),
             const SizedBox(height: 32),
             SizedBox(width: double.infinity, child: FilledButton(
               onPressed: () async {
@@ -392,9 +497,9 @@ class _AlarmTestState extends State<AlarmTest> with WidgetsBindingObserver {
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         if (page == 0) ...[
         const SizedBox(height: 12),
-        Text('Your space', style: Theme.of(context).textTheme.headlineMedium?.copyWith(fontWeight: FontWeight.w700)),
+        Text('Your device', style: Theme.of(context).textTheme.headlineMedium?.copyWith(fontWeight: FontWeight.w700)),
         const SizedBox(height: 12),
-        const Text('Your phone is your connection to the alerts that matter.', style: TextStyle(color: Color(0xffa6b8d2), height: 1.5)),
+        const Text('Manage this phone and its sender access.', style: TextStyle(color: Color(0xffa6b8d2), height: 1.5)),
         const SizedBox(height: 24),
         ElevatedButton(onPressed: () => call('register'), child: const Text('Register phone')),
         if (phoneId != null) copyBox('Your phone ID', phoneId!),
@@ -424,7 +529,7 @@ class _AlarmTestState extends State<AlarmTest> with WidgetsBindingObserver {
         const SizedBox(height: 24),
         Text('Your topics', style: Theme.of(context).textTheme.headlineMedium?.copyWith(fontWeight: FontWeight.w700)),
         const SizedBox(height: 8),
-        const Text('Bring the right people into the conversation.', style: TextStyle(color: Color(0xffa6b8d2))),
+        const Text('Create a topic or join one with an invitation.', style: TextStyle(color: Color(0xffa6b8d2))),
         const SizedBox(height: 16),
         SizedBox(width: double.infinity, child: FilledButton.icon(
           onPressed: createTopic, icon: const Icon(Icons.add_rounded), label: const Text('Create topic'))),
@@ -457,48 +562,20 @@ class _AlarmTestState extends State<AlarmTest> with WidgetsBindingObserver {
           title: Text(topic['name']),
           subtitle: topic['owner'] == true ? const Text('YOU ARE THE OWNER', style: TextStyle(color: Colors.greenAccent)) : const Text('Member'),
           trailing: const Icon(Icons.chevron_right),
-          onTap: () => showModalBottomSheet<void>(context: context, showDragHandle: true, builder: (sheetContext) => SafeArea(
-            child: SingleChildScrollView(child: Padding(padding: const EdgeInsets.all(20), child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
-                Text(topic['name'], style: Theme.of(context).textTheme.headlineSmall),
-                copyBox('Topic ID', topic['id']),
-                if (topic['owner'] == true) ...[
-                  FilledButton.icon(onPressed: () { Navigator.pop(sheetContext); topicCall('createInvite', topic: topic['id']); }, icon: const Icon(Icons.qr_code), label: const Text('Invite member')),
-                  TextButton(onPressed: () { Navigator.pop(sheetContext); topicCall('listMembers', topic: topic['id']); }, child: const Text('Show members')),
-                  TextButton(onPressed: () async {
-                    Navigator.pop(sheetContext);
-                    final confirmed = await showDialog<bool>(context: context, builder: (context) => AlertDialog(
-                      title: const Text('Rotate send key?'),
-                      content: const Text('Existing integrations using the old key will stop working.'),
-                      actions: [TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
-                        FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Rotate'))],
-                    ));
-                    if (confirmed == true) await topicCall('rotateTopic', topic: topic['id'], value: 'send');
-                  }, child: const Text('Rotate topic send key')),
-                  const SizedBox(height: 8),
-                  TextButton.icon(
-                    style: TextButton.styleFrom(foregroundColor: const Color(0xffffa8aa)),
-                    onPressed: () async {
-                      Navigator.pop(sheetContext);
-                      final confirmed = await showDialog<bool>(context: context, builder: (context) => AlertDialog(
-                        title: const Text('Delete this topic?'),
-                        content: Text('“${topic['name']}” and its members and invitations will be permanently deleted. This cannot be undone.'),
-                        actions: [
-                          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
-                          FilledButton(
-                            style: FilledButton.styleFrom(backgroundColor: const Color(0xffa93642), foregroundColor: Colors.white),
-                            onPressed: () => Navigator.pop(context, true), child: const Text('Delete topic')),
-                        ],
-                      ));
-                      if (confirmed == true) await topicCall('deleteTopic', topic: topic['id']);
-                    },
-                    icon: const Icon(Icons.delete_outline), label: const Text('Delete topic')),
-                ],
-              ],
-            ))),
-          )),
+          onTap: () => openTopic(topic),
         )))),
         const Divider(height: 40),
+        ],
+        if (page == 3) ...[
+        Text('How to use NotiFie', style: Theme.of(context).textTheme.headlineMedium?.copyWith(fontWeight: FontWeight.w700)),
+        const SizedBox(height: 24),
+        const ListTile(contentPadding: EdgeInsets.zero, leading: Icon(Icons.phone_android), title: Text('Register your phone'), subtitle: Text('Your phone ID appears on the Device screen.')),
+        const Divider(),
+        const ListTile(contentPadding: EdgeInsets.zero, leading: Icon(Icons.group_outlined), title: Text('Create or join a topic'), subtitle: Text('Create a topic, then open it and choose Invite member. To join someone else, scan their QR code or enter their invite link.')),
+        const Divider(),
+        const ListTile(contentPadding: EdgeInsets.zero, leading: Icon(Icons.key_outlined), title: Text('Connect a sender'), subtitle: Text('Create a send key on your device or topic. Give it securely to the developer, who sends alerts using the topic or phone ID.')),
+        const Divider(),
+        const ListTile(contentPadding: EdgeInsets.zero, leading: Icon(Icons.notifications_active_outlined), title: Text('Check your alerts'), subtitle: Text('Choose your sound and run a test in Settings. Press Stop when an alert arrives.')),
         ],
         if (page == 2) ...[
         Text('Settings', style: Theme.of(context).textTheme.headlineMedium?.copyWith(fontWeight: FontWeight.w700)),
@@ -506,9 +583,9 @@ class _AlarmTestState extends State<AlarmTest> with WidgetsBindingObserver {
         const Text('Make NotiFie feel right for you.', style: TextStyle(color: Color(0xffa6b8d2))),
         const SizedBox(height: 24),
         Card(child: ListTile(leading: const Icon(Icons.person_outline), title: const Text('Your profile'),
-          subtitle: Text(phoneId == null ? 'Register your phone to get started' : 'Phone ID: $phoneId'),
+          subtitle: Text((profile['name'] as String?)?.isNotEmpty == true ? profile['name'] : 'Unnamed user'),
           trailing: const Icon(Icons.chevron_right),
-          onTap: phoneId == null ? null : () => details('Your profile', {'Phone ID': phoneId}))),
+          onTap: phoneId == null ? null : editProfile)),
         Card(child: ListTile(leading: const Icon(Icons.music_note_outlined), title: const Text('Alert sound'),
           subtitle: const Text('Choose the sound for your alerts'), trailing: const Icon(Icons.chevron_right),
           onTap: () => channel.invokeMethod('sound'))),

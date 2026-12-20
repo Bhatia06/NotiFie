@@ -67,6 +67,9 @@ object LocalRegistration {
                 var body: JSONObject? = null
                 var verb = "POST"
                 when (method) {
+                    "getProfile" -> { path = "/v1/profile"; verb = "GET" }
+                    "saveProfile" -> { path = "/v1/profile"; verb = "PUT"; body = JSONObject(value ?: "{}") }
+                    "memberDetails" -> { path = "/v1/topics/${UriSafe(topic)}/members/details"; verb = "GET" }
                     "createTopic" -> { path = "/v1/topics"; body = JSONObject().put("name", value) }
                     "deleteTopic" -> { path = "/v1/topics/${UriSafe(topic)}"; verb = "DELETE" }
                     "createInvite" -> { path = "/v1/topics/${UriSafe(topic)}/invites"; body = JSONObject() }

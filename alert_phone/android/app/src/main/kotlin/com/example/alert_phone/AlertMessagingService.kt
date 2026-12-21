@@ -8,8 +8,6 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.media.AudioAttributes
-import android.media.RingtoneManager
-import android.net.Uri
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 import androidx.work.Constraints
@@ -28,13 +26,13 @@ class AlertMessagingService : FirebaseMessagingService() {
             putExtra("id", id)
             putExtra("title", message.data["title"] ?: "Alert")
             putExtra("body", message.data["body"] ?: "")
+            putExtra("sound_id", message.data["sound_id"])
         }
         try {
             if (Build.VERSION.SDK_INT >= 26) startForegroundService(intent) else startService(intent)
         } catch (error: IllegalStateException) {
             Log.e("AlertDelivery", "Android declined foreground alarm startup", error)
-            val selected = getSharedPreferences("alarm", MODE_PRIVATE).getString("sound", null)
-            val uri = selected?.let(Uri::parse) ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+            val uri = AlertSound.uri(this, message.data["sound_id"])
             val channelId = "fallback_${uri.toString().hashCode()}"
             val channel = NotificationChannel(channelId, "Urgent alerts", NotificationManager.IMPORTANCE_HIGH)
             channel.setSound(uri, AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).build())

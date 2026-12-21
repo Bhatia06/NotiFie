@@ -275,6 +275,49 @@ class _AlarmTestState extends State<AlarmTest> with WidgetsBindingObserver {
     }
   }
 
+  Future<void> chooseTopicSound(dynamic topic) async {
+    var selected = (topic['sound'] as String?) ?? '';
+    if (!['', 'chime', 'pulse'].contains(selected)) selected = '';
+    final sound = await showDialog<String>(context: context, builder: (dialogContext) => StatefulBuilder(
+      builder: (context, setDialogState) => AlertDialog(
+        title: const Text('Topic sound'),
+        content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const Text('Choose the sound for alerts sent to everyone in this topic. The default uses each person’s selected alert sound.'),
+          const SizedBox(height: 12),
+          for (final option in [('', 'Personal default'), ('chime', 'Chime'), ('pulse', 'Pulse')])
+            Row(children: [
+              Expanded(child: ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: Icon(selected == option.$1 ? Icons.radio_button_checked : Icons.radio_button_unchecked),
+                title: Text(option.$2), selected: selected == option.$1,
+                onTap: () => setDialogState(() => selected = option.$1),
+              )),
+              IconButton(tooltip: 'Preview ${option.$2}', icon: const Icon(Icons.play_circle_outline), onPressed: () async {
+                try {
+                  await channel.invokeMethod('previewTopicSound', {'soundId': option.$1.isEmpty ? 'default' : option.$1});
+                } on PlatformException catch (error) {
+                  if (dialogContext.mounted) ScaffoldMessenger.of(dialogContext).showSnackBar(SnackBar(content: Text(error.message ?? 'Could not preview sound.')));
+                }
+              }),
+            ]),
+        ])),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(dialogContext, selected), child: const Text('Save')),
+        ],
+      ),
+    ));
+    if (sound == null || !mounted) return;
+    try {
+      await channel.invokeMethod<String>('setTopicSound', {'topic': topic['id'], 'value': sound});
+      if (!mounted) return;
+      await topicCall('listTopics');
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Topic sound updated.')));
+    } on PlatformException catch (error) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error.message ?? 'Could not update topic sound.')));
+    }
+  }
+
   void openTopic(dynamic topic) {
     showModalBottomSheet<void>(context: context, showDragHandle: true, builder: (sheetContext) => SafeArea(
             child: SingleChildScrollView(child: Padding(padding: const EdgeInsets.all(20), child: Column(
@@ -284,6 +327,7 @@ class _AlarmTestState extends State<AlarmTest> with WidgetsBindingObserver {
                 TextButton(onPressed: () { Navigator.pop(sheetContext); topicCall('memberDetails', topic: topic['id']); }, child: const Text('Show members')),
                 if (topic['owner'] == true) ...[
                   FilledButton.icon(onPressed: () { Navigator.pop(sheetContext); topicCall('createInvite', topic: topic['id']); }, icon: const Icon(Icons.qr_code), label: const Text('Invite member')),
+                  TextButton.icon(onPressed: () { Navigator.pop(sheetContext); chooseTopicSound(topic); }, icon: const Icon(Icons.music_note_outlined), label: const Text('Topic sound')),
                   TextButton(onPressed: () async {
                     Navigator.pop(sheetContext);
                     final confirmed = await showDialog<bool>(context: context, builder: (context) => AlertDialog(

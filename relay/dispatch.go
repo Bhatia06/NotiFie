@@ -16,7 +16,7 @@ import (
 )
 
 type delivery struct {
-	id, token, title, body string
+	id, token, title, body, sound string
 	expires                time.Time
 	attempt                int
 }
@@ -47,8 +47,8 @@ func (s *server) dispatchOne(ctx context.Context, client *http.Client, project s
             ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 1
         )
         RETURNING id, (SELECT fcm_token FROM installations WHERE id=alerts.installation_id),
-                  title, body, expires_at, attempts`).Scan(
-		&item.id, &item.token, &item.title, &item.body, &item.expires, &item.attempt)
+                  title, body, expires_at, attempts, sound_id`).Scan(
+		&item.id, &item.token, &item.title, &item.body, &item.expires, &item.attempt, &item.sound)
 	if err == pgx.ErrNoRows {
 		return false
 	}
@@ -63,7 +63,7 @@ func (s *server) dispatchOne(ctx context.Context, client *http.Client, project s
 	msg := map[string]any{"message": map[string]any{
 		"token": item.token,
 		"data": map[string]string{"id": item.id, "title": item.title, "body": item.body,
-			"expires_at": strconv.FormatInt(item.expires.UnixMilli(), 10)},
+			"expires_at": strconv.FormatInt(item.expires.UnixMilli(), 10), "sound_id": item.sound},
 		"android": map[string]any{"priority": "HIGH", "ttl": fmt.Sprintf("%ds", int(remaining.Seconds()))},
 	}}
 	data, _ := json.Marshal(msg)

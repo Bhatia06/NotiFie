@@ -284,7 +284,7 @@ func (s *server) listTopics(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unauthorized", 401)
 		return
 	}
-	rows, err := s.db.Query(r.Context(), "SELECT t.id,t.name,t.owner_id=$1 FROM topics t JOIN topic_members m ON m.topic_id=t.id WHERE m.installation_id=$1 AND m.removed_at IS NULL ORDER BY t.created_at", member)
+	rows, err := s.db.Query(r.Context(), "SELECT t.id,t.name,t.owner_id=$1,t.sound_id FROM topics t JOIN topic_members m ON m.topic_id=t.id WHERE m.installation_id=$1 AND m.removed_at IS NULL ORDER BY t.created_at", member)
 	if err != nil {
 		http.Error(w, "unavailable", 503)
 		return
@@ -292,13 +292,13 @@ func (s *server) listTopics(w http.ResponseWriter, r *http.Request) {
 	defer rows.Close()
 	topics := []map[string]any{}
 	for rows.Next() {
-		var id, name string
+		var id, name, sound string
 		var owner bool
-		if err = rows.Scan(&id, &name, &owner); err != nil {
+		if err = rows.Scan(&id, &name, &owner, &sound); err != nil {
 			http.Error(w, "unavailable", 503)
 			return
 		}
-		topics = append(topics, map[string]any{"id": id, "name": name, "owner": owner})
+		topics = append(topics, map[string]any{"id": id, "name": name, "owner": owner, "sound": sound})
 	}
 	if rows.Err() != nil {
 		http.Error(w, "unavailable", 503)
@@ -422,7 +422,8 @@ func (s *server) topicAlert(w http.ResponseWriter, r *http.Request) {
 	defer tx.Rollback(r.Context())
 	id := r.PathValue("topic")
 	var stored []byte
-	err = tx.QueryRow(r.Context(), "SELECT send_hash FROM topics WHERE id=$1 FOR UPDATE", id).Scan(&stored)
+	var sound string
+	err = tx.QueryRow(r.Context(), "SELECT send_hash,sound_id FROM topics WHERE id=$1 FOR UPDATE", id).Scan(&stored, &sound)
 	if errors.Is(err, pgx.ErrNoRows) {
 		http.Error(w, "unauthorized", 401)
 		return
@@ -487,7 +488,7 @@ func (s *server) topicAlert(w http.ResponseWriter, r *http.Request) {
 				if err != nil {
 					break
 				}
-				_, err = tx.Exec(r.Context(), "INSERT INTO alerts(id,installation_id,topic_event_id,payload_hash,title,body,expires_at) VALUES($1,$2,$3,$4,$5,$6,$7)", random(18), member, eventID, hash[:], input.Title, input.Body, expires)
+				_, err = tx.Exec(r.Context(), "INSERT INTO alerts(id,installation_id,topic_event_id,payload_hash,title,body,expires_at,sound_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8)", random(18), member, eventID, hash[:], input.Title, input.Body, expires, sound)
 			}
 		}
 	}
@@ -624,4 +625,32 @@ func (s *server) topicMemberDetails(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	reply(w, http.StatusOK, members)
+}
+
+func (s *server) setTopicSound(w http.ResponseWriter, r *http.Request) {
+	owner, err := s.installation(r)
+	if err != nil {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	var input struct {
+		Sound string `json:"sound"`
+	}
+	if !decode(w, r, &input) {
+		return
+	}
+	if input.Sound != "" && input.Sound != "chime" && input.Sound != "pulse" {
+		http.Error(w, "invalid sound", http.StatusBadRequest)
+		return
+	}
+	result, err := s.db.Exec(r.Context(), "UPDATE topics SET sound_id=$1 WHERE id=$2 AND owner_id=$3", input.Sound, r.PathValue("topic"), owner)
+	if err != nil {
+		http.Error(w, "unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	if result.RowsAffected() == 0 {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	reply(w, http.StatusOK, map[string]string{"sound": input.Sound})
 }

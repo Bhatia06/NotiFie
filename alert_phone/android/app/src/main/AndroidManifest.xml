@@ -43,6 +43,7 @@
         </activity>
         <receiver android:name=".AlarmReceiver" android:exported="false"/>
         <activity android:name=".AlarmScreen" android:exported="false"
+            android:theme="@android:style/Theme.Material.NoActionBar"
             android:showWhenLocked="true" android:turnScreenOn="true"
             android:excludeFromRecents="true" />
         <service android:name=".AlarmService" android:exported="false" android:foregroundServiceType="mediaPlayback"/>

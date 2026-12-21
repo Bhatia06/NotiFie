@@ -71,6 +71,7 @@ object LocalRegistration {
                     "saveProfile" -> { path = "/v1/profile"; verb = "PUT"; body = JSONObject(value ?: "{}") }
                     "memberDetails" -> { path = "/v1/topics/${UriSafe(topic)}/members/details"; verb = "GET" }
                     "createTopic" -> { path = "/v1/topics"; body = JSONObject().put("name", value) }
+                    "setTopicSound" -> { path = "/v1/topics/${UriSafe(topic)}/sound"; verb = "PUT"; body = JSONObject().put("sound", value) }
                     "deleteTopic" -> { path = "/v1/topics/${UriSafe(topic)}"; verb = "DELETE" }
                     "createInvite" -> { path = "/v1/topics/${UriSafe(topic)}/invites"; body = JSONObject() }
                     "redeemInvite" -> { path = "/v1/invites/redeem"; body = JSONObject().put("token", value) }

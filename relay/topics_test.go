@@ -141,7 +141,20 @@ func TestTopicMembershipAndRotation(t *testing.T) {
 	if got := send(topic.Join).Code; got != 401 {
 		t.Fatalf("join key sent: %d", got)
 	}
-	first, second := send(topic.Send), send(topic.Send)
+	if got := call(s.setTopicSound, `{"sound":"chime"}`, follower, topic.ID, "").Code; got != 401 {
+		t.Fatalf("follower changed sound: %d", got)
+	}
+	if got := call(s.setTopicSound, `{"sound":"unknown"}`, owner, topic.ID, "").Code; got != 400 {
+		t.Fatalf("invalid sound accepted: %d", got)
+	}
+	if got := call(s.setTopicSound, `{"sound":"chime"}`, owner, topic.ID, "").Code; got != 200 {
+		t.Fatalf("owner could not set sound: %d", got)
+	}
+	first := send(topic.Send)
+	if got := call(s.setTopicSound, `{"sound":"pulse"}`, owner, topic.ID, "").Code; got != 200 {
+		t.Fatalf("owner could not update sound: %d", got)
+	}
+	second := send(topic.Send)
 	if first.Code != 202 || first.Body.String() != second.Body.String() {
 		t.Fatalf("idempotent topic send failed: %d %s / %d %s", first.Code, first.Body.String(), second.Code, second.Body.String())
 	}
@@ -150,6 +163,10 @@ func TestTopicMembershipAndRotation(t *testing.T) {
 	}
 	if err := json.Unmarshal(first.Body.Bytes(), &event); err != nil {
 		t.Fatal(err)
+	}
+	var snapshotCount int
+	if err := db.QueryRow(context.Background(), "SELECT count(*) FROM alerts WHERE topic_event_id=$1 AND sound_id='chime'", event.ID).Scan(&snapshotCount); err != nil || snapshotCount != 2 {
+		t.Fatalf("sound snapshot %d: %v", snapshotCount, err)
 	}
 	var count int
 	if err := db.QueryRow(context.Background(), "SELECT count(*) FROM alerts WHERE topic_event_id=$1", event.ID).Scan(&count); err != nil || count != 2 {

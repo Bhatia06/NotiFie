@@ -70,6 +70,38 @@ void main() {
         .setMockMethodCallHandler(channel, null);
   });
 
+  testWidgets('Topic owner can preview and change the shared sound', (tester) async {
+    String? savedSound;
+    String? previewedSound;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+          if (call.method == 'notificationStatus' || call.method == 'onboardingSeen') return true;
+          if (call.method == 'register') return '7K3M-9R4T';
+          if (call.method == 'listTopics') return '[{"id":"topic1","name":"Night shift","owner":true,"sound":""}]';
+          if (call.method == 'listKeys') return '[]';
+          if (call.method == 'previewTopicSound') previewedSound = call.arguments['soundId'];
+          if (call.method == 'setTopicSound') { savedSound = call.arguments['value']; return '{}'; }
+          return null;
+        });
+    await tester.pumpWidget(const MaterialApp(home: AlarmTest()));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Open navigation menu'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Night shift').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Topic sound'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Preview Pulse'));
+    expect(previewedSound, 'pulse');
+    await tester.tap(find.text('Pulse'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(savedSound, 'pulse');
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, null);
+  });
+
   testWidgets('A member can view names without removing people', (tester) async {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, (call) async {

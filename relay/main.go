@@ -322,6 +322,7 @@ func main() {
 	mux.HandleFunc("DELETE /v1/topics/{topic}", s.deleteTopic)
 	mux.HandleFunc("GET /v1/topics", s.listTopics)
 	mux.HandleFunc("POST /v1/topics/{topic}/join", s.joinTopic)
+	mux.HandleFunc("PUT /v1/topics/{topic}/sound", s.setTopicSound)
 	mux.HandleFunc("POST /v1/topics/{topic}/invites", s.createInvite)
 	mux.HandleFunc("POST /v1/invites/redeem", s.redeemInvite)
 	mux.HandleFunc("POST /v1/invites/preview", s.previewInvite)

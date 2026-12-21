@@ -14,10 +14,15 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-type fakeFCM struct{ messages int }
+type fakeFCM struct {
+	messages int
+	body string
+}
 
 func (f *fakeFCM) RoundTrip(r *http.Request) (*http.Response, error) {
 	f.messages++
+	data, _ := io.ReadAll(r.Body)
+	f.body = string(data)
 	return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader("{}")), Header: make(http.Header)}, nil
 }
 
@@ -80,9 +85,21 @@ func TestLocalDispatch(t *testing.T) {
 	if first.Code != 202 || second.Code != 202 || first.Body.String() != second.Body.String() {
 		t.Fatal("idempotent delivery failed")
 	}
+	var alert struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(first.Body.Bytes(), &alert); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, "UPDATE alerts SET sound_id='pulse' WHERE id=$1", alert.ID); err != nil {
+		t.Fatal(err)
+	}
 	transport := &fakeFCM{}
 	if !s.dispatchOne(ctx, &http.Client{Transport: transport}, "test") || transport.messages != 1 {
 		t.Fatal("dispatch failed")
+	}
+	if !strings.Contains(transport.body, `"sound_id":"pulse"`) {
+		t.Fatalf("sound missing from push payload: %s", transport.body)
 	}
 	if s.dispatchOne(ctx, &http.Client{Transport: transport}, "test") {
 		t.Fatal("unexpected duplicate dispatch")

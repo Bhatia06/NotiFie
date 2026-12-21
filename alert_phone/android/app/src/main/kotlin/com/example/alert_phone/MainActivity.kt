@@ -51,6 +51,7 @@ class MainActivity : FlutterActivity() {
         super.onPause()
     }
     private var notificationPermissionResult: MethodChannel.Result? = null
+    private var previewPlayer: MediaPlayer? = null
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
@@ -87,7 +88,7 @@ class MainActivity : FlutterActivity() {
                         runOnUiThread { if (error == null) result.success(key) else result.error("registration", error, null) }
                     }
                 }
-                "getProfile", "saveProfile", "memberDetails", "createTopic", "deleteTopic", "joinTopic", "createInvite", "redeemInvite", "previewInvite", "rotateTopic", "listTopics", "listMembers", "removeMember", "listKeys", "revokeKey" -> {
+                "getProfile", "saveProfile", "memberDetails", "setTopicSound", "createTopic", "deleteTopic", "joinTopic", "createInvite", "redeemInvite", "previewInvite", "rotateTopic", "listTopics", "listMembers", "removeMember", "listKeys", "revokeKey" -> {
                     val topic = call.argument<String>("topic")
                     val value = call.argument<String>("value")
                     LocalRegistration.topicRequest(applicationContext, call.method, topic, value) { response, error ->
@@ -95,6 +96,26 @@ class MainActivity : FlutterActivity() {
                     }
                 }
                 "notificationStatus" -> result.success(notificationsEnabled())
+                "notificationReadiness" -> {
+                    val manager = getSystemService(NotificationManager::class.java)
+                    val channel = if (Build.VERSION.SDK_INT >= 26) manager.getNotificationChannel("urgent_test") else null
+                    val audio = getSystemService(AUDIO_SERVICE) as AudioManager
+                    val selected = getSharedPreferences("alarm", MODE_PRIVATE).getString("sound", null)
+                    val uri = selected?.let(Uri::parse) ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+                    val soundName = try {
+                        RingtoneManager.getRingtone(this, uri)?.getTitle(this) ?: "Default alarm sound"
+                    } catch (_: Exception) {
+                        "Selected alert sound"
+                    }
+                    result.success(mapOf(
+                        "notificationsEnabled" to manager.areNotificationsEnabled(),
+                        "alertChannelEnabled" to (channel?.importance != NotificationManager.IMPORTANCE_NONE),
+                        "fullScreenAllowed" to (Build.VERSION.SDK_INT < 34 || manager.canUseFullScreenIntent()),
+                        "soundName" to soundName,
+                        "alarmVolume" to audio.getStreamVolume(AudioManager.STREAM_ALARM),
+                        "alarmVolumeMax" to audio.getStreamMaxVolume(AudioManager.STREAM_ALARM)
+                    ))
+                }
                 "onboardingSeen" -> {
                     val seen = getSharedPreferences("onboarding", MODE_PRIVATE).getBoolean("seen", false)
                     val registered = getSharedPreferences("identity", MODE_PRIVATE).contains("credential")
@@ -120,6 +141,34 @@ class MainActivity : FlutterActivity() {
                     startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
                         .putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
                     result.success(null)
+                }
+                "previewTopicSound" -> {
+                    previewPlayer?.release()
+                    previewPlayer = null
+                    try {
+                        val player = MediaPlayer.create(this, AlertSound.uri(this, call.argument<String>("soundId")))
+                        if (player == null) {
+                            result.error("sound", "Could not preview this sound.", null)
+                        } else {
+                            previewPlayer = player
+                            player.setOnCompletionListener {
+                                if (previewPlayer === it) previewPlayer = null
+                                it.release()
+                            }
+                            player.start()
+                            android.os.Handler(mainLooper).postDelayed({
+                                if (previewPlayer === player) {
+                                    previewPlayer = null
+                                    player.release()
+                                }
+                            }, 3000)
+                            result.success(null)
+                        }
+                    } catch (error: Exception) {
+                        previewPlayer?.release()
+                        previewPlayer = null
+                        result.error("sound", "Could not preview this sound.", null)
+                    }
                 }
                 "sound" -> {
                     val picker = Intent(RingtoneManager.ACTION_RINGTONE_PICKER)
@@ -156,6 +205,11 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    override fun onDestroy() {
+        previewPlayer?.release()
+        previewPlayer = null
+        super.onDestroy()
+    }
     @Deprecated("Activity result")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
@@ -348,8 +402,7 @@ class AlarmService : Service() {
             if (vibrator.hasVibrator()) {
                 vibrator.vibrate(VibrationEffect.createWaveform(longArrayOf(0, 500, 500), 0))
             }
-            val sound = getSharedPreferences("alarm", MODE_PRIVATE).getString("sound", null)
-            val uri = sound?.let(Uri::parse) ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+            val uri = AlertSound.uri(this, intent?.getStringExtra("sound_id"))
             try {
                 player = MediaPlayer().apply {
                     setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())

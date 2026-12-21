@@ -25,6 +25,8 @@ CREATE TABLE IF NOT EXISTS topics (
     created_at timestamptz NOT NULL DEFAULT now()
 );
 
+ALTER TABLE topics ADD COLUMN IF NOT EXISTS sound_id text NOT NULL DEFAULT '';
+
 CREATE TABLE IF NOT EXISTS topic_members (
     topic_id text NOT NULL REFERENCES topics(id),
     installation_id text NOT NULL REFERENCES installations(id),
@@ -71,6 +73,7 @@ CREATE TABLE IF NOT EXISTS alerts (
     lease_until timestamptz,
     UNIQUE(sender_hash, idempotency_key)
 );
+ALTER TABLE alerts ADD COLUMN IF NOT EXISTS sound_id text NOT NULL DEFAULT '';
 ALTER TABLE alerts ALTER COLUMN sender_hash DROP NOT NULL;
 ALTER TABLE alerts ADD COLUMN IF NOT EXISTS topic_event_id text REFERENCES topic_events(id);
 CREATE UNIQUE INDEX IF NOT EXISTS alerts_topic_recipient ON alerts(topic_event_id, installation_id) WHERE topic_event_id IS NOT NULL;
